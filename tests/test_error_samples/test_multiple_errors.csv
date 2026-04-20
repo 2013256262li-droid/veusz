@@ -1,0 +1,6 @@
+ID,Value,Date,Notes
+1,100,2023-01-01,Good
+2,bad_value,2023-01-02,Error here
+3,200,not_a_date,Another error
+4,300,2023-01-04,OK
+5,also_bad,2023-01-05,Third error
