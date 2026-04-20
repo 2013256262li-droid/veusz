@@ -84,11 +84,12 @@ class _FileReaderCols:
         try:
             row = next(self.csvreader)
         except csv.Error as e:
+            full_message = _("CSV格式错误: %s") % str(e)
             raise ColumnValidationError(
-                _("CSV格式错误"),
+                message=full_message,
                 line_number=self.line - 1,
-                message=str(e),
-                suggestion=_("请检查文件格式和分隔符设置")
+                value=None,
+                suggestion=_("请检查文件格式和分隔符设置，确保引号正确闭合")
             )
 
         self.line += 1
@@ -116,11 +117,12 @@ class _FileReaderRows:
                 self.data.append(line)
                 lineno += 1
         except csv.Error as e:
+            full_message = _("CSV格式错误: %s") % str(e)
             raise ColumnValidationError(
-                _("CSV格式错误"),
+                message=full_message,
                 line_number=lineno - 1,
-                message=str(e),
-                suggestion=_("请检查文件格式和分隔符设置")
+                value=None,
+                suggestion=_("请检查文件格式和分隔符设置，确保引号正确闭合")
             )
 
         self.counter = 0
