@@ -231,114 +231,119 @@ class ImportTabCSV(importdialog.ImportTab):
         """CSV preview - show first few rows with enhanced information."""
 
         t = self.previewtablecsv
-        t.verticalHeader().show()
-        t.horizontalHeader().show()
-        t.horizontalHeader().setStretchLastSection(False)
-        t.clear()
-        t.setColumnCount(0)
-        t.setRowCount(0)
-        t.horizontalHeader().setSectionResizeMode(qt.QHeaderView.ResizeMode.Interactive)
-
-        if not filename or filename == '{clipboard}':
-            return False
-
-        if self._autoDetectDelimiterIfNeeded(filename, encoding):
-            pass
-
-        try:
-            delimiter = self.getCSVDelimiter()
-            textdelimiter = str(self.csvtextdelimitercombo.currentText())
-        except UnicodeEncodeError:
-            return False
-
-        if len(delimiter) != 1 or len(textdelimiter) != 1:
-            return False
-
-        skipwhitespace = self.csvskipwhitespacecheck.isChecked()
-
-        try:
-            reader = utils.get_unicode_csv_reader(
-                filename,
-                delimiter=delimiter,
-                quotechar=textdelimiter,
-                skipinitialspace=skipwhitespace,
-                encoding=encoding)
-
-            rows = []
-            all_rows_for_type_guess = []
-            numcols = 0
-            try:
-                for i in range(20):
-                    row = next(reader)
-                    if i < 10:
-                        rows.append(row)
-                    all_rows_for_type_guess.append(row)
-                    numcols = max(numcols, len(row))
-                if len(all_rows_for_type_guess) >= 10:
-                    rows.append(['…'])
-                    numcols = max(numcols, 1)
-            except StopIteration:
-                pass
-            numrows = len(rows)
-
-            column_types = []
-            if all_rows_for_type_guess:
-                class FakeReader:
-                    def __init__(self, data):
-                        self.data = iter(data)
-                    def __next__(self):
-                        return next(self.data)
-                
-                fake_reader = FakeReader(all_rows_for_type_guess)
-                column_types = readcsv.guessColumnTypes(fake_reader)
-
-        except (EnvironmentError, UnicodeError, csv.Error) as e:
-            error_item = qt.QTableWidgetItem(_("无法读取文件: %s") % str(e))
-            error_item.setForeground(qt.QColor(255, 0, 0))
-            t.setColumnCount(1)
-            t.setRowCount(1)
-            t.setItem(0, 0, error_item)
-            return False
-
-        header_labels = []
-        for c in range(numcols):
-            if c < len(column_types):
-                type_name = column_types[c]
-                type_display = {
-                    'float': _('数值'),
-                    'date': _('日期'),
-                    'string': _('文本'),
-                    'unknown': _('未知')
-                }.get(type_name, type_name)
-                header_labels.append(_("列%d (%s)") % (c + 1, type_display))
-            else:
-                header_labels.append(_("列%d") % (c + 1))
         
-        t.setHorizontalHeaderLabels(header_labels)
+        t.setUpdatesEnabled(False)
+        try:
+            t.verticalHeader().show()
+            t.horizontalHeader().show()
+            t.horizontalHeader().setStretchLastSection(False)
+            t.clear()
+            t.setColumnCount(0)
+            t.setRowCount(0)
+            t.horizontalHeader().setSectionResizeMode(qt.QHeaderView.ResizeMode.Interactive)
 
-        t.setColumnCount(numcols)
-        t.setRowCount(numrows)
-        for r in range(numrows):
+            if not filename or filename == '{clipboard}':
+                return False
+
+            if self._autoDetectDelimiterIfNeeded(filename, encoding):
+                return True
+
+            try:
+                delimiter = self.getCSVDelimiter()
+                textdelimiter = str(self.csvtextdelimitercombo.currentText())
+            except UnicodeEncodeError:
+                return False
+
+            if len(delimiter) != 1 or len(textdelimiter) != 1:
+                return False
+
+            skipwhitespace = self.csvskipwhitespacecheck.isChecked()
+
+            try:
+                reader = utils.get_unicode_csv_reader(
+                    filename,
+                    delimiter=delimiter,
+                    quotechar=textdelimiter,
+                    skipinitialspace=skipwhitespace,
+                    encoding=encoding)
+
+                rows = []
+                all_rows_for_type_guess = []
+                numcols = 0
+                try:
+                    for i in range(20):
+                        row = next(reader)
+                        if i < 10:
+                            rows.append(row)
+                        all_rows_for_type_guess.append(row)
+                        numcols = max(numcols, len(row))
+                    if len(all_rows_for_type_guess) >= 10:
+                        rows.append(['…'])
+                        numcols = max(numcols, 1)
+                except StopIteration:
+                    pass
+                numrows = len(rows)
+
+                column_types = []
+                if all_rows_for_type_guess:
+                    class FakeReader:
+                        def __init__(self, data):
+                            self.data = iter(data)
+                        def __next__(self):
+                            return next(self.data)
+                    
+                    fake_reader = FakeReader(all_rows_for_type_guess)
+                    column_types = readcsv.guessColumnTypes(fake_reader)
+
+            except (EnvironmentError, UnicodeError, csv.Error) as e:
+                error_item = qt.QTableWidgetItem(_("无法读取文件: %s") % str(e))
+                error_item.setForeground(qt.QColor(255, 0, 0))
+                t.setColumnCount(1)
+                t.setRowCount(1)
+                t.setItem(0, 0, error_item)
+                return False
+
+            header_labels = []
             for c in range(numcols):
-                if c < len(rows[r]):
-                    value = rows[r][c]
-                    item = qt.QTableWidgetItem(value)
-                    
-                    if c < len(column_types) and r < len(all_rows_for_type_guess):
-                        col_type = column_types[c]
-                        if col_type == 'float':
-                            try:
-                                float(value.replace(',', '.'))
-                                item.setForeground(qt.QColor(0, 100, 0))
-                            except ValueError:
-                                if value.strip():
-                                    item.setForeground(qt.QColor(255, 100, 0))
-                        elif col_type == 'date':
-                            item.setForeground(qt.QColor(0, 0, 150))
-                    
-                    t.setItem(r, c, item)
+                if c < len(column_types):
+                    type_name = column_types[c]
+                    type_display = {
+                        'float': _('数值'),
+                        'date': _('日期'),
+                        'string': _('文本'),
+                        'unknown': _('未知')
+                    }.get(type_name, type_name)
+                    header_labels.append(_("列%d (%s)") % (c + 1, type_display))
+                else:
+                    header_labels.append(_("列%d") % (c + 1))
+            
+            t.setColumnCount(numcols)
+            t.setRowCount(numrows)
+            t.setHorizontalHeaderLabels(header_labels)
 
-        return True
+            for r in range(numrows):
+                for c in range(numcols):
+                    if c < len(rows[r]):
+                        value = rows[r][c]
+                        item = qt.QTableWidgetItem(value)
+                        
+                        if c < len(column_types) and r < len(all_rows_for_type_guess):
+                            col_type = column_types[c]
+                            if col_type == 'float':
+                                try:
+                                    float(value.replace(',', '.'))
+                                    item.setForeground(qt.QColor(0, 100, 0))
+                                except ValueError:
+                                    if value.strip():
+                                        item.setForeground(qt.QColor(255, 100, 0))
+                            elif col_type == 'date':
+                                item.setForeground(qt.QColor(0, 0, 150))
+                        
+                        t.setItem(r, c, item)
+
+            return True
+        finally:
+            t.setUpdatesEnabled(True)
 
     def _validateImportData(self, params):
         """Validate import data before actual import.
@@ -447,6 +452,10 @@ class ImportTabCSV(importdialog.ImportTab):
 
             utils.feedback.importcts['csv'] += 1
 
+        except readcsv.ColumnValidationError as e:
+            error_msg = _("数据验证错误:\n\n%s") % str(e)
+            qt.QMessageBox.warning(self, _("Veusz 数据验证错误"), error_msg)
+            return
         except base.ImportingError as e:
             error_msg = _("导入数据时发生错误:\n\n%s") % str(e)
             qt.QMessageBox.warning(self, _("Veusz 导入错误"), error_msg)

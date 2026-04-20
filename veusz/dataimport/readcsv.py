@@ -30,6 +30,41 @@ from .. import datasets
 from .. import utils
 from .. import qtall as qt
 
+class ColumnValidationError(Exception):
+    """Error raised when column validation fails with detailed information."""
+    
+    def __init__(self, message, line_number=None, column_number=None, 
+                 column_name=None, value=None, expected_type=None, suggestion=None):
+        self.message = message
+        self.line_number = line_number
+        self.column_number = column_number
+        self.column_name = column_name
+        self.value = value
+        self.expected_type = expected_type
+        self.suggestion = suggestion
+        super().__init__(self._format_message())
+    
+    def _format_message(self):
+        parts = [self.message]
+        if self.line_number is not None:
+            parts.append(_("行号: %d") % (self.line_number + 1))
+        if self.column_number is not None:
+            parts.append(_("列号: %d") % (self.column_number + 1))
+        if self.column_name:
+            parts.append(_("列名: '%s'") % self.column_name)
+        if self.value is not None:
+            parts.append(_("值: '%s'") % str(self.value))
+        if self.expected_type:
+            type_display = {
+                'float': _('数值'),
+                'date': _('日期'),
+                'string': _('文本')
+            }.get(self.expected_type, self.expected_type)
+            parts.append(_("期望类型: %s") % type_display)
+        if self.suggestion:
+            parts.append(_("建议: %s") % self.suggestion)
+        return '\n'.join(parts)
+
 class _FileReaderCols:
     """Read a CSV file in rows. This acts as an iterator.
 
@@ -49,7 +84,12 @@ class _FileReaderCols:
         try:
             row = next(self.csvreader)
         except csv.Error as e:
-            raise ImportingError("Error in line %i: %s" % (self.line, str(e)))
+            raise ColumnValidationError(
+                _("CSV格式错误"),
+                line_number=self.line - 1,
+                message=str(e),
+                suggestion=_("请检查文件格式和分隔符设置")
+            )
 
         self.line += 1
 
@@ -76,7 +116,12 @@ class _FileReaderRows:
                 self.data.append(line)
                 lineno += 1
         except csv.Error as e:
-            raise ImportingError("Error in line %i: %s" % (lineno, str(e)))
+            raise ColumnValidationError(
+                _("CSV格式错误"),
+                line_number=lineno - 1,
+                message=str(e),
+                suggestion=_("请检查文件格式和分隔符设置")
+            )
 
         self.counter = 0
 
@@ -251,6 +296,15 @@ class ReadCSV:
 
         # created datasets. Each name is associated with a list
         self.data = {}
+        
+        # track current line number for error reporting
+        self._current_line_number = 0
+        
+        # collect validation errors for detailed reporting
+        self._validation_errors = []
+        
+        # track data row count (excluding headers)
+        self._data_row_count = 0
 
     def _generateName(self, column):
         """Generate a name for a column."""
@@ -387,20 +441,46 @@ class ReadCSV:
         self.colblanks[colnum] = 0
 
     def _handleFailedConversion(self, colnum, col):
-        """If conversion from text to data type fails."""
+        """If conversion from text to data type fails.
+        
+        Records detailed error information for later reporting.
+        """
+        col_name = self.colnames.get(colnum, _("未知列"))
+        col_type = self.coltypes[colnum] if colnum < len(self.coltypes) else 'unknown'
+        
         if col.strip() == '':
-            # skip blanks unless blanksaredata is set
             if self.params.blanksaredata:
-                # assumes a numeric data type
                 self.data[self.colnames[colnum]].append(N.nan)
+            return
+        
+        error_info = {
+            'line_number': self._current_line_number,
+            'column_number': colnum,
+            'column_name': col_name,
+            'value': col,
+            'expected_type': col_type,
+        }
+        
+        if self.params.headermode == '1st':
+            suggestion = _("请检查该值是否为有效的%s类型，或将表头模式更改为'多行'模式") % {
+                'float': _('数值'),
+                'date': _('日期'),
+                'string': _('文本')
+            }.get(col_type, _('数据'))
+            
+            error_info['suggestion'] = suggestion
+            error_info['message'] = _("数据类型转换失败")
+            self._validation_errors.append(error_info)
+            
+            self.data[self.colnames[colnum]].append(N.nan)
         else:
-            if self.params.headermode == '1st':
-                # no more headers, so fill with invalid number
-                self.data[self.colnames[colnum]].append(N.nan)
-            else:
-                # start a new dataset if conversion failed
-                coltype, name = self._getNameAndColType(colnum, col)
-                self._setNameAndType(colnum, name.strip(), coltype)
+            suggestion = _("该值被识别为新的表头。如果这是数据值，请检查数据类型设置")
+            error_info['suggestion'] = suggestion
+            error_info['message'] = _("数据类型不匹配，已识别为新表头")
+            self._validation_errors.append(error_info)
+            
+            coltype, name = self._getNameAndColType(colnum, col)
+            self._setNameAndType(colnum, name.strip(), coltype)
 
     def _handleVal(self, colnum, col):
         """Handle a value from the file.
@@ -469,6 +549,7 @@ class ReadCSV:
         for i in range(par.rowsignore):
             try:
                 next(it)
+                self._current_line_number += 1
             except StopIteration:
                 return
 
@@ -488,8 +569,11 @@ class ReadCSV:
         while True:
             try:
                 line = next(it)
+                self._current_line_number += 1
             except StopIteration:
                 break
+            except ColumnValidationError:
+                raise
 
             # iterate over items on line
             for colnum, col in enumerate(line):
@@ -497,6 +581,58 @@ class ReadCSV:
                     self._handleVal(colnum, col)
                 except _NextValue:
                     pass
+        
+        # After reading all data, check for validation errors
+        if self._validation_errors:
+            self._raiseValidationErrors()
+
+    def _raiseValidationErrors(self):
+        """Raise a comprehensive error with all validation details."""
+        if not self._validation_errors:
+            return
+        
+        if len(self._validation_errors) == 1:
+            err = self._validation_errors[0]
+            raise ColumnValidationError(
+                message=err.get('message', _("数据验证错误")),
+                line_number=err.get('line_number'),
+                column_number=err.get('column_number'),
+                column_name=err.get('column_name'),
+                value=err.get('value'),
+                expected_type=err.get('expected_type'),
+                suggestion=err.get('suggestion')
+            )
+        else:
+            error_lines = [_("发现 %d 个数据验证错误:") % len(self._validation_errors)]
+            error_lines.append("")
+            
+            for i, err in enumerate(self._validation_errors[:10]):
+                line_info = []
+                if err.get('line_number') is not None:
+                    line_info.append(_("行%d") % (err['line_number'] + 1))
+                if err.get('column_number') is not None:
+                    line_info.append(_("列%d") % (err['column_number'] + 1))
+                if err.get('column_name'):
+                    line_info.append("'%s'" % err['column_name'])
+                
+                location = ", ".join(line_info) if line_info else _("未知位置")
+                
+                msg_parts = [_("错误 %d: [%s]") % (i + 1, location)]
+                if err.get('value'):
+                    msg_parts.append(_("值: '%s'") % err['value'])
+                if err.get('message'):
+                    msg_parts.append(err['message'])
+                
+                error_lines.append("  " + " ".join(msg_parts))
+            
+            if len(self._validation_errors) > 10:
+                error_lines.append("  ... " + _("还有 %d 个错误未显示") % (len(self._validation_errors) - 10))
+            
+            error_lines.append("")
+            error_lines.append(_("建议: 请检查分隔符设置、表头模式和数据格式是否正确"))
+            
+            full_message = "\n".join(error_lines)
+            raise base.ImportingError(full_message)
 
     def setData(self, outmap, linkedfile=None):
         """Set the read-in datasets in the dict outmap."""
