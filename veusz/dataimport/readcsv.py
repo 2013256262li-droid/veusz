@@ -30,22 +30,22 @@ from .. import datasets
 from .. import utils
 from .. import qtall as qt
 
-class ColumnValidationError(Exception):
+class ColumnValidationError(ImportingError):
     """Error raised when column validation fails with detailed information."""
     
     def __init__(self, message, line_number=None, column_number=None, 
                  column_name=None, value=None, expected_type=None, suggestion=None):
-        self.message = message
         self.line_number = line_number
         self.column_number = column_number
         self.column_name = column_name
         self.value = value
         self.expected_type = expected_type
         self.suggestion = suggestion
-        super().__init__(self._format_message())
+        full_message = self._format_message(message)
+        super().__init__(full_message)
     
-    def _format_message(self):
-        parts = [self.message]
+    def _format_message(self, base_message):
+        parts = [base_message]
         if self.line_number is not None:
             parts.append(_("行号: %d") % (self.line_number + 1))
         if self.column_number is not None:
