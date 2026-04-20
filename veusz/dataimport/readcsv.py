@@ -114,6 +114,128 @@ typecodes = (
 class _NextValue(Exception):
     """A class to be raised to move to next value."""
 
+def autoDetectDelimiter(filename, encoding='utf_8', sample_lines=20):
+    """Automatically detect CSV delimiter from file content.
+    
+    Returns:
+        tuple: (delimiter, confidence) where confidence is 0-1
+    """
+    import csv
+    
+    common_delimiters = [',', '\t', ';', '|', ':', ' ']
+    
+    try:
+        with utils.openEncoding(filename, encoding) as f:
+            sample = []
+            for i in range(sample_lines):
+                try:
+                    line = next(f)
+                    if line.strip():
+                        sample.append(line)
+                except StopIteration:
+                    break
+        
+        if not sample:
+            return (',', 0.0)
+        
+        sample_text = '\n'.join(sample)
+        
+        try:
+            sniffer = csv.Sniffer()
+            dialect = sniffer.sniff(sample_text)
+            return (dialect.delimiter, 0.9)
+        except csv.Error:
+            pass
+        
+        delimiter_counts = {}
+        for delim in common_delimiters:
+            counts = []
+            for line in sample:
+                if delim in line:
+                    counts.append(line.count(delim))
+            
+            if counts:
+                avg_count = sum(counts) / len(counts)
+                variance = sum((c - avg_count) ** 2 for c in counts) / len(counts)
+                consistency = 1.0 / (1.0 + variance)
+                confidence = min(avg_count / 5.0, 1.0) * consistency
+                delimiter_counts[delim] = confidence
+        
+        if delimiter_counts:
+            best_delim = max(delimiter_counts.keys(), key=lambda d: delimiter_counts[d])
+            return (best_delim, delimiter_counts[best_delim])
+        
+        return (',', 0.0)
+        
+    except (IOError, UnicodeError):
+        return (',', 0.0)
+
+def guessColumnTypes(reader, num_rows=10):
+    """Guess data types for each column based on sample data.
+    
+    Returns:
+        list: List of guessed types ('float', 'date', 'string') for each column
+    """
+    rows = []
+    try:
+        for i in range(num_rows):
+            row = next(reader)
+            rows.append(row)
+    except StopIteration:
+        pass
+    
+    if not rows:
+        return []
+    
+    num_cols = max(len(row) for row in rows)
+    column_types = []
+    
+    for col in range(num_cols):
+        type_votes = {'float': 0, 'date': 0, 'string': 0}
+        
+        for row in rows:
+            if col < len(row):
+                val = row[col].strip()
+                if not val:
+                    continue
+                
+                try:
+                    float(val.replace(',', '.'))
+                    type_votes['float'] += 1
+                    continue
+                except ValueError:
+                    pass
+                
+                date_patterns = [
+                    r'\d{4}-\d{2}-\d{2}',
+                    r'\d{2}/\d{2}/\d{4}',
+                    r'\d{2}/\d{2}/\d{2}',
+                    r'\d{2}-\d{2}-\d{4}',
+                ]
+                import re
+                is_date = False
+                for pattern in date_patterns:
+                    if re.match(pattern, val):
+                        is_date = True
+                        break
+                
+                if is_date:
+                    type_votes['date'] += 1
+                else:
+                    type_votes['string'] += 1
+        
+        total = sum(type_votes.values())
+        if total == 0:
+            column_types.append('unknown')
+        else:
+            best_type = max(type_votes.keys(), key=lambda t: type_votes[t])
+            if type_votes[best_type] / total > 0.5:
+                column_types.append(best_type)
+            else:
+                column_types.append('string')
+    
+    return column_types
+
 class ReadCSV:
     """A class to import data from CSV files."""
 
