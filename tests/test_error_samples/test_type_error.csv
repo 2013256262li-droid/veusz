@@ -1,0 +1,5 @@
+Name,Age,Score,Date
+Alice,25,85.5,2020-01-15
+Bob,30,invalid,2020-02-20
+Charlie,35,92.0,2020-03-10
+Diana,28,not_a_number,2020-04-05
